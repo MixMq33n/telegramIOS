@@ -1,0 +1,89 @@
+name: Build Native Telegram SkinChanger IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      telegram_ref:
+        description: "Telegram-iOS branch or tag (default: master)"
+        required: false
+        default: "master"
+      bundle_id:
+        description: "App Bundle ID"
+        required: false
+        default: "local.upgiw.telegram"
+      api_id:
+        description: "Telegram API ID (from my.telegram.org)"
+        required: true
+      api_hash:
+        description: "Telegram API Hash (from my.telegram.org)"
+        required: true
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - name: Checkout SkinChanger Kit
+        uses: actions/checkout@v4
+
+      - name: Select Xcode & Check Tools
+        run: |
+          xcodebuild -version
+          python3 --version
+
+      - name: Clone Official Telegram-iOS
+        run: |
+          git clone --depth 1 --branch "${{ inputs.telegram_ref }}" --recurse-submodules --shallow-submodules \
+            https://github.com/TelegramMessenger/Telegram-iOS.git Telegram-iOS
+
+      - name: Apply Native UpGiw SkinChanger Swift Patches
+        run: |
+          python3 apply_patches.py Telegram-iOS
+
+      - name: Configure Unsigned Release Build
+        run: |
+          cat > build_config.json <<'EOF'
+          {
+            "bundle_id": "${{ inputs.bundle_id }}",
+            "api_id": "${{ inputs.api_id }}",
+            "api_hash": "${{ inputs.api_hash }}",
+            "team_id": "0000000000",
+            "app_center_id": "0",
+            "is_internal_build": "true",
+            "is_appstore_build": "false",
+            "appstore_id": "0",
+            "app_specific_url_scheme": "tg",
+            "premium_iap_product_id": "",
+            "enable_siri": false,
+            "enable_icloud": false
+          }
+          EOF
+
+      - name: Build Native Telegram IPA (arm64, no provisioning needed)
+        working-directory: Telegram-iOS
+        run: |
+          python3 build-system/Make/Make.py \
+            --cacheDir="$HOME/telegram-bazel-cache" \
+            build \
+            --configurationPath="../build_config.json" \
+            --buildNumber=10001 \
+            --configuration=release_arm64 \
+            --disableExtensions \
+            --disableProvisioningProfiles
+
+      - name: Collect Compiled IPA
+        run: |
+          IPA_PATH=$(find Telegram-iOS/bazel-bin/Telegram -name "*.ipa" | head -n 1)
+          if [ -z "$IPA_PATH" ]; then
+            echo "ERROR: Compiled .ipa not found!"
+            exit 1
+          fi
+          cp "$IPA_PATH" UpGiwGram-Native-SkinChanger.ipa
+          ls -lh UpGiwGram-Native-SkinChanger.ipa
+
+      - name: Upload Native IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UpGiwGram-Native-SkinChanger-IPA
+          path: UpGiwGram-Native-SkinChanger.ipa
+          retention-days: 14
